@@ -7,7 +7,7 @@ from io import BytesIO
 from re import DOTALL, IGNORECASE, search
 from time import time
 from types import TracebackType
-from typing import Literal, TypeVar
+from typing import Literal, Optional, TypeVar
 
 from aiohttp import (
     ClientError,
@@ -17,7 +17,7 @@ from aiohttp import (
     ClientSession,
     ClientSSLError,
     ContentTypeError,
-    ServerFingerprintMismatch,
+    ServerFingerprintMismatch
 )
 from pydantic import BaseModel
 from yarl import URL
@@ -38,13 +38,14 @@ from .exceptions import (
     TokenExpired,
     TwoFactorRequiredException,
     VerificationAttemptsExhaustedException,
-    VerificationCodeExpiredException,
+    VerificationCodeExpiredException
 )
 from .enums import ScheduleEventType
 from .types.profile import UserInfo, Family, ProfileDeatail
 from .types.homework import Homework
 from .types.marks import Mark, SubjectMark
 from .types.lessons import LessonDay
+from .types.study_class import StudyClass
 from .types.schedule_events import ScheduleEvent, parse_schedule_event
 
 
@@ -186,18 +187,18 @@ class MOSDiaryClient:
         self,
         method: Literal['GET', 'POST'],
         endpoint: str,
-        return_type: Literal['dict', 'response', 'bool', 'text'] = 'dict',
+        return_type: Literal['dict', 'response', 'bool'] = 'dict',
         use_auth: bool = True,
         **kwargs,
-    ) -> dict | ClientResponse | bool | str:
+    ) -> dict | list | ClientResponse | bool:
         """Отправить HTTP-запрос к API МЭШ.
 
         Returns:
-            dict | ClientResponse | bool | str: JSON-объект, необработанный
-                ответ, признак успешного статуса или текст ответа - в
-                зависимости от `return_type`.
+            dict | list | ClientResponse | bool: Разобранный JSON (объект или
+                массив), необработанный ответ или признак успешного статуса -
+                в зависимости от `return_type`.
         """
-        if return_type not in ('dict', 'response', 'bool', 'text'):
+        if return_type not in ('dict', 'response', 'bool'):
             raise ValueError(f'Неизвестный тип возврата: {return_type}')
 
         url = (
@@ -242,15 +243,12 @@ class MOSDiaryClient:
                     if return_type == 'bool':
                         return 200 <= response.status < 300
 
-                    if return_type == 'text':
-                        return await response.text()
-
                     try:
                         data = await response.json()
                     except (ContentTypeError, ValueError) as error:
                         raise InvalidResponseException('Ответ API не является корректным JSON') from error
-                    if not isinstance(data, dict):
-                        raise InvalidResponseException('Ответ API не является JSON-объектом')
+                    if not isinstance(data, (dict, list)):
+                        raise InvalidResponseException('Ответ API не является JSON-объектом или массивом')
                     return data
             except (ClientSSLError, ServerFingerprintMismatch) as error:
                 raise APIConnectionException('Не удалось установить защищённое соединение с МЭШ') from error
@@ -265,7 +263,7 @@ class MOSDiaryClient:
                     await sleep(0.5 * 2 ** retry_number)
                     retry_number += 1
                     continue
-                raise APITimeoutException('Истёк тайм-аут запроса к МЭШ') from error
+                raise APITimeoutException('Истёк таймаут запроса к МЭШ') from error
             except ClientError as error:
                 raise APIException('Не удалось выполнить запрос к МЭШ') from error
 
@@ -787,13 +785,36 @@ class MOSDiaryClient:
         """
         if self.id is None:
             await self.get_family_info()
-        response = await self._send_request(
-            'GET',
-            f'family/web/v1/marks?student_id={self.id}&from={from_date}&to={to_date}'
-        )
+        response = await self._send_request('GET', f'family/web/v1/marks?student_id={self.id}&from={from_date}&to={to_date}')
         return _parse_response_list(
             response,
             key='payload',
             parser=Mark.model_validate,
             error_message='МЭШ вернул некорректный список оценок'
         )
+
+
+    async def get_study_class(self, id: int)-> StudyClass:
+        """Получить школьный класс по ID"""
+
+        return StudyClass.model_validate(await self._send_request('GET', f'ej/core/family/v1/class_units/{id}'))
+
+
+    async def get_study_classes(self, school_id: Optional[int] = None, class_num: Optional[int] = None, mentor_id: Optional[int] = None)-> list[StudyClass]:
+        """
+        Получить учебные классы во всей школе
+        Args:
+            school_id (`Optional[int]`): ID школы
+            class_num (`Optional[int]`): Номер класса (девятый или восьмой класс)
+            mentor_id (`Optional[int]`): ID классного руководителя
+        """
+        
+        params = {}
+        if school_id is not None:
+            params['school_id'] = school_id
+        if class_num is not None:
+            params['class_level_id'] = class_num
+        if mentor_id is not None:
+            params['mentor_id'] = mentor_id
+        
+        return [StudyClass.model_validate(study_class) for study_class in await self._send_request('GET', 'ej/core/family/v1/class_units', params=params)]

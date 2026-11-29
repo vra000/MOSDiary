@@ -224,11 +224,11 @@ class FamilyChild(BaseModel):
     class_level: int = Field(validation_alias=AliasChoices('class_level', 'class_level_id'))
     """Номер класса ребёнка"""
 
-    # TODO: Описать
     class_unit_id: int
+    """ID школьного класса ребёнка"""
 
     class_uid: UUID
-    """UID класса ребёнка"""
+    """UID школьного класса ребёнка"""
 
     age: int
     """Возраст ребёнка"""

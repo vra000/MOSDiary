@@ -356,7 +356,7 @@ class FamilyChildRepresentative(BaseModel):
     phone_number: str | None = Field(default=None, validation_alias='phone')
     """Номер телефона закон. представителя без первой цифры"""
 
-    snils: str
+    snils: str | None = None
     """СНИЛС законного представителя"""
 
 
